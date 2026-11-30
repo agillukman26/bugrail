@@ -226,7 +226,7 @@ const TestCaseModule = {
               ${canUpdate ? `<button class="dropdown-item" data-act="run" data-id="${tc.id}">▶ Run</button>` : ''}
               ${canUpdate ? `<button class="dropdown-item" data-act="edit" data-id="${tc.id}">✎ Edit</button>` : ''}
               ${canCreate ? `<button class="dropdown-item" data-act="dup" data-id="${tc.id}">⧉ Duplicate</button>` : ''}
-              ${canApprove && approvalEnabled(tc.fileId) && tc.status && tc.status !== 'Open' && String(tc.evidence || '').trim() ? `<button class="dropdown-item" data-act="approval" data-id="${tc.id}">☑ Approval</button>` : ''}
+              ${canApprove && approvalEnabled(tc.fileId) && tc.status && tc.status !== 'Open' && String(tc.evidence || '').trim() ? `<button class="dropdown-item" data-act="approval" data-id="${tc.id}">${tc.approval ? '✎ Edit Approval' : '☑ Approval'}</button>` : ''}
               ${canDelete ? `<button class="dropdown-item" data-act="del" data-id="${tc.id}">🗑 Hapus</button>` : ''}
               ${tc.status === 'Failed' && canCreateBug ? `<button class="dropdown-item" data-act="bug" data-id="${tc.id}">🐞 Create Bug</button>` : ''}
             </div>
@@ -297,7 +297,8 @@ const TestCaseModule = {
     if (!tc || !Auth.can('testcase_approve') || !approvalEnabled(tc.fileId)) return;
     let note = '';
     if (result === 'rejected'){
-      note = await promptDialog(`Reject ${tcCode(tc)}`, 'Alasan reject (wajib)', '', 'Reject');
+      // Edit Approval: prefill the previous reason so the validator can tweak it
+      note = await promptDialog(`Reject ${tcCode(tc)}`, 'Alasan reject (wajib)', tc.approval?.note || '', 'Reject');
       if (!note) return;
     }
     tc.approval = { result, by: Auth.currentEmail(), at: nowISO(), note };
@@ -324,6 +325,11 @@ Alasan: ${a.note}` : ''}`);
     const urls = evidence.match(/https?:\/\/[^\s<>"']+/g);
     if (!urls) return `<span class="evidence-icon" title="${escapeHtml(evidence)}" aria-label="Evidence (teks)"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M16 13H8M16 17H8"/></svg></span>`;
     return urls.map(url => `<a class="evidence-icon" href="${escapeHtml(url)}" target="_blank" rel="noopener" title="${escapeHtml(url)}" aria-label="Buka evidence"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg></a>`).join('');
+  },
+
+  /* Reject reason in Detail: each URL becomes a clickable link icon (full URL in tooltip). */
+  noteWithLinkIcons(note){
+    return escapeHtml(String(note)).replace(/https?:\/\/[^\s<>"']+/g, url => `<a class="evidence-icon" href="${url}" target="_blank" rel="noopener" title="${url}" aria-label="Buka link" style="vertical-align:middle;"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg></a>`);
   },
 
   renderFilterOptions(){
@@ -692,7 +698,7 @@ Alasan: ${a.note}` : ''}`);
           ${sideField('Status', this.statusBadge(tc.status))}
           ${tc.approval && approvalEnabled(tc.fileId) ? sideField('Approval', `<span style="color:var(--status-${tc.approval.result === 'approved' ? 'passed' : 'failed'}); font-weight:700;">${tc.approval.result === 'approved' ? '✓ Approved' : '✗ Rejected'}</span>
             <div class="text-faint" style="font-size:12px; margin-top:2px;">oleh ${escapeHtml(userName(tc.approval.by) || '-')} · ${formatDateTime(tc.approval.at)}</div>
-            ${tc.approval.note ? `<div style="font-size:12.5px; margin-top:2px; white-space:pre-wrap;">Alasan: ${escapeHtml(tc.approval.note)}</div>` : ''}`) : ''}
+            ${tc.approval.note ? `<div style="font-size:12.5px; margin-top:2px; white-space:pre-wrap; word-break:break-word;">Alasan: ${this.noteWithLinkIcons(tc.approval.note)}</div>` : ''}`) : ''}
           ${sideField('Execution Date', tc.executionDate ? formatDate(tc.executionDate) : '-')}
           ${sideField('Dibuat oleh', escapeHtml(tc.createdBy || '-'))}
         </div>
@@ -705,7 +711,11 @@ Alasan: ${a.note}` : ''}`);
     this.ui.executingId = id;
     this.ui.approving = approval;
     const tc = this.all().find(t => t.id === id);
-    document.getElementById('runModalTitle').textContent = `${approval ? 'Approval' : 'Execute'} — ${tcCode(tc)}`;
+    document.getElementById('runModalTitle').textContent = `${approval ? (tc.approval ? 'Edit Approval' : 'Approval') : 'Execute'} — ${tcCode(tc)}`;
+    // Edit Approval: show the current decision so the validator knows what they're changing
+    const cur = document.getElementById('runApprovalCurrent');
+    cur.hidden = !(approval && tc.approval);
+    cur.innerHTML = approval && tc.approval ? `Saat ini: <b style="color:var(--status-${tc.approval.result === 'approved' ? 'passed' : 'failed'});">${tc.approval.result === 'approved' ? '✓ Approved' : '✗ Rejected'}</b> oleh ${escapeHtml(userName(tc.approval.by) || '-')} · ${formatDateTime(tc.approval.at)}${tc.approval.note ? `<br>Alasan: ${this.noteWithLinkIcons(tc.approval.note)}` : ''}` : '';
     document.getElementById('runScenario').textContent = tc.scenario;
     document.getElementById('runExpected').textContent = tc.expectedResult || '-';
     const f = document.getElementById('runForm');
