@@ -105,17 +105,46 @@ const Storage = {
     return false;
   },
 
+  /* Offline boot: poll the server; once it answers, reload onto the server data (edits made in
+     offline mode are never sent — see offlineBoot — so the sooner the better). Waits while a
+     modal is open so the user isn't cut off mid-form. */
+  watchForServer(){
+    const timer = setInterval(async () => {
+      if (document.querySelector('.modal-overlay.active')) return;
+      try{
+        const res = await fetch(`${API_BASE}/kv/${STORAGE_KEYS.COUNTERS}`, { headers: authHeaders(), signal: AbortSignal.timeout(10000) });
+        if (!res.ok && res.status !== 401) return; // 401: reload shows the login screen
+        if (res.ok && !(await res.json())._auth) return; // old build: see oldServer()
+      }catch(e){ return; }
+      clearInterval(timer);
+      Toast.show('Server tersambung kembali — memuat ulang…', 'success');
+      setTimeout(() => { this.leaving = true; location.reload(); }, 1200);
+    }, 15000);
+  },
+
   // Resolves 'ok' | 'unauthorized' (401: token missing/expired — local data untouched) | 'offline'.
   // Merges unsynced local changes into the cache but doesn't send them: flushPending() does,
   // once a workspace is chosen (x-workspace decides what a non-admin may write).
   async hydrate(){
-    let data, msg = 'Server database tidak terhubung — memakai data lokal (offline). Perubahan TIDAK dikirim ke server; muat ulang saat server kembali.';
+    let data, msg = 'Server database tidak terhubung — memakai data lokal (offline). Perubahan selama offline TIDAK tersimpan ke server; halaman dimuat ulang otomatis saat server kembali.';
     try{
-      // Generous: the server's first MongoDB Atlas connect (DNS + TLS) can take several seconds.
-      const res = await fetch(`${API_BASE}/kv`, { headers: authHeaders(), signal: AbortSignal.timeout(20000) });
-      if (res.status === 401) return 'unauthorized';
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      data = await res.json();
+      // A deploy restarts the server and a MongoDB Atlas hiccup lasts seconds: retry before going
+      // offline (offline = this whole page load stays local only). ~4 tries over ~15s + timeouts.
+      for (let attempt = 1; ; attempt++){
+        try{
+          // Generous: the server's first MongoDB Atlas connect (DNS + TLS) can take several seconds.
+          const res = await fetch(`${API_BASE}/kv`, { headers: authHeaders(), signal: AbortSignal.timeout(20000) });
+          if (res.status === 401) return 'unauthorized';
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          data = await res.json();
+          break;
+        }catch(e){
+          if (attempt >= 4) throw e;
+          console.warn(`Storage.hydrate: attempt ${attempt} failed, retrying`, e);
+          if (attempt === 1) Toast.show('Menghubungkan ke server…', 'info');
+          await new Promise(r => setTimeout(r, attempt * 2500));
+        }
+      }
       if (!data || !data._auth){ msg = this.OLD_SERVER_MSG; throw new Error('server without _auth (old build)'); }
       this.serverOnline = true;
     }catch(e){
@@ -130,6 +159,7 @@ const Storage = {
         }catch(err){ console.error('Storage.hydrate: bad localStorage value', key, err); }
       });
       Toast.show(msg, 'error');
+      if (msg !== this.OLD_SERVER_MSG) this.watchForServer();
       return 'offline';
     }
     this.adopt(data);
