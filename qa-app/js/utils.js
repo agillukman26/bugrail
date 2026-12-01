@@ -21,9 +21,9 @@ const STORAGE_KEYS = {
    Data lives in the `kv_store` table on the API in server/, one JSON blob
    per key — same shape this app used to keep in localStorage.
    `hydrate()` loads every key once into `cache` on app boot (awaited
-   before Auth.init() runs — see auth.js): tries the API first, and if
-   that fails, falls back to whatever's in localStorage (last known-good
-   data — e.g. dummy data made in an earlier offline session). After
+   before Auth.init() runs — see auth.js) from the API only: if the server
+   is down, a blocking popup waits for it (showServerDown) — the app never
+   runs on browser data. After
    hydrate, get()/set() stay perfectly synchronous against `cache` (so the
    rest of the app never has to become async). set() always writes
    localStorage immediately (so data survives a reload even with the
@@ -105,31 +105,61 @@ const Storage = {
     return false;
   },
 
-  /* Offline boot: poll the server; once it answers, reload onto the server data (edits made in
-     offline mode are never sent — see offlineBoot — so the sooner the better). Waits while a
-     modal is open so the user isn't cut off mid-form. */
-  watchForServer(){
-    const timer = setInterval(async () => {
-      if (document.querySelector('.modal-overlay.active')) return;
+  /* Server down (any cause): a blocking popup — the app never runs on browser data instead.
+     Polls every 10s (or "Coba lagi"); once the server answers, onBack() runs and it closes.
+     Own class (no .active), so closing modals on Back doesn't hide it. */
+  downEl: null,
+  showServerDown(desc, onBack){
+    if (this.downEl) return;
+    const el = this.downEl = document.createElement('div');
+    el.className = 'modal-overlay server-down-modal';
+    el.style.cssText = 'display:flex; z-index:1000;';
+    el.innerHTML = `
+      <div class="modal" style="max-width:420px; text-align:center;">
+        <div style="font-size:34px; line-height:1;">⚠️</div>
+        <h2 style="margin:10px 0 8px; font-size:17px;">Server tidak terhubung</h2>
+        <p style="margin:0 0 6px; font-size:13.5px;">${escapeHtml(desc)}</p>
+        <p class="text-faint" style="margin:0 0 16px; font-size:12.5px;" id="serverDownStatus">Mengecek ulang otomatis tiap 10 detik…</p>
+        <button class="btn primary" id="serverDownRetry">Coba lagi sekarang</button>
+      </div>`;
+    document.body.appendChild(el);
+    const status = el.querySelector('#serverDownStatus'), btn = el.querySelector('#serverDownRetry');
+    let checking = false;
+    const check = async () => {
+      if (checking) return;
+      checking = true; btn.disabled = true; status.textContent = 'Mengecek server…';
+      let up = false;
       try{
         const res = await fetch(`${API_BASE}/kv/${STORAGE_KEYS.COUNTERS}`, { headers: authHeaders(), signal: AbortSignal.timeout(10000) });
-        if (!res.ok && res.status !== 401) return; // 401: reload shows the login screen
-        if (res.ok && !(await res.json())._auth) return; // old build: see oldServer()
-      }catch(e){ return; }
+        // 401 = server is up, the session just ended (onBack's reload / flush shows the login).
+        up = res.status === 401 || (res.ok && !!(await res.json())._auth);
+      }catch(e){}
+      checking = false; btn.disabled = false;
+      if (!up){ status.textContent = 'Server masih belum bisa dihubungi. Mengecek ulang otomatis tiap 10 detik…'; return; }
       clearInterval(timer);
-      Toast.show('Server tersambung kembali — memuat ulang…', 'success');
-      setTimeout(() => { this.leaving = true; location.reload(); }, 1200);
-    }, 15000);
+      el.remove(); this.downEl = null;
+      onBack();
+    };
+    const timer = setInterval(check, 10000);
+    btn.onclick = check;
+  },
+
+  // A save failed mid-session (server down / 5xx): block until the server is back, then send it.
+  sessionServerDown(){
+    this.showServerDown('Perubahan terakhir belum tersimpan ke server. Akan dikirim otomatis begitu server kembali — jangan tutup halaman ini.', async () => {
+      this.serverOnline = true;
+      await this.flushPending();
+    });
   },
 
   // Resolves 'ok' | 'unauthorized' (401: token missing/expired — local data untouched) | 'offline'.
   // Merges unsynced local changes into the cache but doesn't send them: flushPending() does,
   // once a workspace is chosen (x-workspace decides what a non-admin may write).
   async hydrate(){
-    let data, msg = 'Server database tidak terhubung — memakai data lokal (offline). Perubahan selama offline TIDAK tersimpan ke server; halaman dimuat ulang otomatis saat server kembali.';
+    let data, msg = 'Data tidak bisa dimuat dari server. Aplikasi akan terbuka otomatis begitu server kembali.';
     try{
-      // A deploy restarts the server and a MongoDB Atlas hiccup lasts seconds: retry before going
-      // offline (offline = this whole page load stays local only). ~4 tries over ~15s + timeouts.
+      // A restart or a MongoDB Atlas hiccup lasts seconds: retry before giving up.
+      // ~4 tries over ~15s + timeouts.
       for (let attempt = 1; ; attempt++){
         try{
           // Generous: the server's first MongoDB Atlas connect (DNS + TLS) can take several seconds.
@@ -148,18 +178,12 @@ const Storage = {
       if (!data || !data._auth){ msg = this.OLD_SERVER_MSG; throw new Error('server without _auth (old build)'); }
       this.serverOnline = true;
     }catch(e){
-      console.error('Storage.hydrate: API unreachable, falling back to localStorage', e);
+      // No fallback to browser data: block with a popup and load once the server is back.
+      console.error('Storage.hydrate: API unreachable', e);
       this.serverOnline = false;
-      this.offlineBoot = true;
+      this.offlineBoot = true; // nothing may be written this page load
       this.cache = {};
-      Object.values(STORAGE_KEYS).forEach(key => {
-        try{
-          const raw = localStorage.getItem(key);
-          if (raw) this.cache[key] = JSON.parse(raw);
-        }catch(err){ console.error('Storage.hydrate: bad localStorage value', key, err); }
-      });
-      Toast.show(msg, 'error');
-      if (msg !== this.OLD_SERVER_MSG) this.watchForServer();
+      this.showServerDown(msg, () => { this.leaving = true; location.reload(); });
       return 'offline';
     }
     this.adopt(data);
@@ -290,9 +314,9 @@ const Storage = {
           body: `{"value":${sent},"rev":${this.revs[key] || 0}}`
         });
       }catch(e){
-        if (this.serverOnline) Toast.show('Server tidak terhubung — perubahan disimpan di browser dan dikirim ulang saat aplikasi dibuka lagi.', 'error');
         this.serverOnline = false;
         console.error('Storage.push: server sync failed, kept as unsynced', key, e);
+        this.sessionServerDown();
         return false;
       }
       this.serverOnline = true;
@@ -320,7 +344,7 @@ const Storage = {
         return false;
       }
       console.error('Storage.push: server error, kept as unsynced', key, res.status);
-      Toast.show('Server error — perubahan disimpan di browser dan dikirim ulang saat aplikasi dibuka lagi.', 'error');
+      this.sessionServerDown();
       return false;
     }
     return false;

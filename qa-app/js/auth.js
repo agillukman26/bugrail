@@ -266,7 +266,8 @@ const Auth = {
       try{ localStorage.setItem(this.SESSION_SEED_KEY, JSON.stringify({ role: body.role, email: body.email, sid: body.token })); }catch(e){}
       sessionStorage.removeItem(this.WORKSPACE_KEY);
       this._freshLogin = true;
-      await Storage.hydrate();
+      // Server down: hydrate() shows the blocking popup and reloads once it's back.
+      if (await Storage.hydrate() !== 'ok') return;
       if (WorkspacePicker.resolveOnStart()) this.startApp();
     } finally {
       if (btn) btn.disabled = false;
@@ -354,6 +355,7 @@ const Auth = {
       [this.ROLE_KEY, this.EMAIL_KEY, this.SID_KEY, this.WORKSPACE_KEY].forEach(k => sessionStorage.removeItem(k));
       return;
     }
+    if (r === 'offline') return; // server down: blocking popup (see Storage.showServerDown), never local data
     if (WorkspacePicker.resolveOnStart()) this.startApp();
   },
 
