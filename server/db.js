@@ -13,9 +13,10 @@ if (process.platform === 'win32' && dns.getServers().every(s => s.startsWith('12
 const uri = process.env.MONGO_URI || 'mongodb://127.0.0.1:27017';
 const dbName = process.env.DB_NAME || 'bugrail';
 
-// serverSelectionTimeoutMS (default 30s) must stay under the client's 20s /api/kv timeout,
+// serverSelectionTimeoutMS (default 30s) must stay well under the client's 60s /api/kv timeout,
 // or a slow Atlas makes the browser give up first and fall back to offline.
-const client = new MongoClient(uri, { connectTimeoutMS: 5000, serverSelectionTimeoutMS: 10000 });
+// zlib (built into the driver): wire compression, the ~9 MB of test cases shrinks a lot.
+const client = new MongoClient(uri, { connectTimeoutMS: 5000, serverSelectionTimeoutMS: 10000, compressors: ['zlib'] });
 let dbPromise = null;
 
 function getDb(){

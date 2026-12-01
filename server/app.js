@@ -1,6 +1,7 @@
 const express = require('express');
 const cors = require('cors');
 const crypto = require('crypto');
+const gzip = require('util').promisify(require('zlib').gzip);
 const db = require('./db');
 const { hashPassword, isHashed, verifyPassword, normalizeEmail, userWorkspaceIds, can, findUser, sanitizeSettings, applySettingsWrite } = require('./auth');
 
@@ -175,19 +176,77 @@ app.put('/api/notif-seen', async (req, res) => {
 // Passwords never leave the server.
 const publicValue = (key, value) => (key === 'qa_settings' && value && typeof value === 'object' ? sanitizeSettings(value) : value);
 
+/* Read cache. qa_testcases alone is ~9 MB: re-reading it from Atlas on every GET took 25s+
+   (past the browser's timeout => "server down"). Every write to kv_store does $inc rev, so a
+   cached entry is valid while its rev matches: each GET asks Atlas for revs only (tiny) and
+   re-reads just the keys that changed. Same for every user (publicValue isn't per-user).
+   ponytail: in-memory, one Node process — fine here; needs a shared cache if scaled out. */
+const kvCache = new Map(); // key -> { rev, value, json? } (json = publicValue, stringified lazily)
+const kvLoading = new Map(); // key -> promise of the full read in progress
+const kvJson = e => (e.json ??= JSON.stringify(publicValue(e.key, e.value)) ?? 'null');
+async function kvFresh(conn, keys){
+  const col = conn.collection('kv_store');
+  const revs = await col.find(keys ? { _id: { $in: keys } } : {}, { projection: { rev: 1 } }).toArray();
+  const stale = revs.filter(r => (kvCache.get(r._id) || {}).rev !== (r.rev || 0)).map(r => r._id);
+  // A big read already running (e.g. the start-up warm-up) is joined, not started twice.
+  const fresh = stale.filter(k => !kvLoading.has(k));
+  if (fresh.length) {
+    const p = col.find({ _id: { $in: fresh } }).toArray().then(rows => rows.forEach(r => {
+      const cur = kvCache.get(r._id);
+      if (!cur || cur.rev <= (r.rev || 0)) kvCache.set(r._id, { key: r._id, rev: r.rev || 0, value: r.value }); // a PUT may have cached a newer rev meanwhile
+    })).finally(() => fresh.forEach(k => kvLoading.delete(k)));
+    fresh.forEach(k => kvLoading.set(k, p));
+  }
+  await Promise.all([...new Set(stale.map(k => kvLoading.get(k)).filter(Boolean))]);
+  if (!keys) { const live = new Set(revs.map(r => r._id)); [...kvCache.keys()].forEach(k => live.has(k) || kvCache.delete(k)); }
+  // Snapshot: a later request may swap an entry while this one is still building its reply.
+  return revs.map(r => kvCache.get(r._id)).filter(Boolean);
+}
+// Saved by PUT: cache what was just stored (no 9 MB re-read on the next GET).
+function kvRemember(key, rev, value){
+  const cur = kvCache.get(key);
+  if (!cur || cur.rev <= rev) kvCache.set(key, { key, rev, value });
+}
+
+// gzip (~10x smaller), compressed once per version: sig names exactly what body() returns.
+const gzCache = new Map();
+async function sendJson(req, res, sig, body){
+  res.type('json').set({ Vary: 'Accept-Encoding', 'Cache-Control': 'no-store' });
+  if (!/\bgzip\b/.test(req.get('accept-encoding') || '')) return res.send(body());
+  let gz = gzCache.get(sig);
+  if (!gz) {
+    gz = await gzip(body());
+    gzCache.set(sig, gz);
+    if (gzCache.size > 20) gzCache.delete(gzCache.keys().next().value); // oldest first
+  }
+  res.set('Content-Encoding', 'gzip').send(gz);
+}
+
 // All KV pairs at once — used for the one-time hydrate on app boot.
 app.get('/api/kv', async (req, res) => {
   try {
     const conn = await db.getDb();
-    const rows = await conn.collection('kv_store').find().toArray();
+    const entries = await kvFresh(conn);
     // _revs: each key's version, sent back on PUT so a stale write is refused (see PUT below).
     // _auth: tells the client this server polices passwords; without it the client stops writing
     // (an older server would store its password-less users and wipe every password).
-    const out = { _revs: {}, _auth: 1 };
-    rows.forEach(r => { out[r._id] = publicValue(r._id, r.value); out._revs[r._id] = r.rev || 0; });
-    res.json(out);
+    const revs = Object.fromEntries(entries.map(e => [e.key, e.rev]));
+    const sig = 'all|' + entries.map(e => `${e.key}:${e.rev}`).sort().join('|');
+    await sendJson(req, res, sig, () => `{"_revs":${JSON.stringify(revs)},"_auth":1${entries.map(e => `,${JSON.stringify(e.key)}:${kvJson(e)}`).join('')}}`);
   } catch (err) {
     console.error('GET /api/kv failed', err);
+    res.status(500).json({ error: 'Database unreachable' });
+  }
+});
+
+// Versions only (tiny): the client's refresh fetches just the keys whose rev moved.
+app.get('/api/kv-revs', async (req, res) => {
+  try {
+    const conn = await db.getDb();
+    const rows = await conn.collection('kv_store').find({}, { projection: { rev: 1 } }).toArray();
+    res.json({ _revs: Object.fromEntries(rows.map(r => [r._id, r.rev || 0])), _auth: 1 });
+  } catch (err) {
+    console.error('GET /api/kv-revs failed', err);
     res.status(500).json({ error: 'Database unreachable' });
   }
 });
@@ -195,8 +254,9 @@ app.get('/api/kv', async (req, res) => {
 app.get('/api/kv/:key', async (req, res) => {
   try {
     const conn = await db.getDb();
-    const row = await conn.collection('kv_store').findOne({ _id: req.params.key });
-    res.json({ value: row ? publicValue(req.params.key, row.value) : null, rev: (row && row.rev) || 0, _auth: 1 }); // _auth: see GET /api/kv
+    const [e] = await kvFresh(conn, [req.params.key]);
+    if (!e) return res.json({ value: null, rev: 0, _auth: 1 });
+    await sendJson(req, res, `key|${e.key}:${e.rev}`, () => `{"value":${kvJson(e)},"rev":${e.rev},"_auth":1}`); // _auth: see GET /api/kv
   } catch (err) {
     console.error('GET /api/kv/:key failed', err);
     res.status(500).json({ error: 'Database unreachable' });
@@ -378,8 +438,9 @@ app.put('/api/kv/:key', async (req, res, next) => {
     const doc = await conn.collection('kv_store').findOneAndUpdate(
       { _id: key, rev: rev === 0 ? { $in: [0, null] } : rev }, // null matches docs saved before revs existed
       { $set: { value: req.body.value }, $inc: { rev: 1 } },
-      { upsert: true, returnDocument: 'after' }
+      { upsert: true, returnDocument: 'after', projection: { rev: 1 } } // rev only: don't pull 9 MB back
     );
+    kvRemember(key, doc.rev, req.body.value);
     res.json({ ok: true, rev: doc.rev });
     broadcast({ key, rev: doc.rev });
     if (req.pwChanged && req.pwChanged.length) await endSessions(conn, req.pwChanged, req.token);
@@ -549,4 +610,4 @@ app.use((err, req, res, next) => {
   res.status(500).json({ error: 'Internal server error' });
 });
 
-module.exports = { app, sameSharedWith, isTestForgeRateLimited, buildTestForgePrompt, buildBugAnalyzePrompt, testForgeHits };
+module.exports = { app, kvFresh, sameSharedWith, isTestForgeRateLimited, buildTestForgePrompt, buildBugAnalyzePrompt, testForgeHits };

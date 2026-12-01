@@ -177,7 +177,7 @@ const App = {
   },
 
   /* Menu change: pull other users' changes, then redraw the page.
-     ponytail: one GET /api/kv (all data) per 15s at most; per-key fetch if that grows heavy. */
+     At most once per 15s; Storage.refresh() fetches only the keys whose rev changed. */
   async refreshFromServer(page){
     if (Date.now() - (this._lastRefresh || 0) < 15000) return;
     this._lastRefresh = Date.now();

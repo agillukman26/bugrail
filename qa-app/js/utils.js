@@ -162,8 +162,7 @@ const Storage = {
       // ~4 tries over ~15s + timeouts.
       for (let attempt = 1; ; attempt++){
         try{
-          // Generous: the server's first MongoDB Atlas connect (DNS + TLS) can take several seconds.
-          const res = await fetch(`${API_BASE}/kv`, { headers: authHeaders(), signal: AbortSignal.timeout(20000) });
+          const res = await fetch(`${API_BASE}/kv`, { headers: authHeaders(), signal: AbortSignal.timeout(60000) }); // 60s: right after a server restart the ~10 MB may still be loading from Atlas
           if (res.status === 401) return 'unauthorized';
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           data = await res.json();
@@ -248,13 +247,28 @@ const Storage = {
   async refresh(){
     if (this.offlineBoot || this.hasUnsynced()) return false;
     try{
-      const res = await fetch(`${API_BASE}/kv`, { headers: authHeaders(), signal: AbortSignal.timeout(10000) });
+      // Versions first (tiny), then only the keys that changed — not all ~10 MB every time.
+      const res = await fetch(`${API_BASE}/kv-revs`, { headers: authHeaders(), signal: AbortSignal.timeout(10000) });
       if (res.status === 401){ Auth.sessionExpired(); return false; }
       if (!res.ok) return false;
       const data = await res.json();
       if (!data || !data._auth) return this.oldServer(); // e.g. rolled back, SSE reconnected
+      const changed = Object.keys(data._revs || {}).filter(k => data._revs[k] !== (this.revs[k] || 0));
+      if (!changed.length) return false;
+      const rows = await Promise.all(changed.map(async key => {
+        const r = await fetch(`${API_BASE}/kv/${key}`, { headers: authHeaders(), signal: AbortSignal.timeout(30000) });
+        if (r.status === 401){ Auth.sessionExpired(); throw new Error('401'); }
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const body = await r.json();
+        if (!body._auth) throw new Error('old server');
+        return [key, body];
+      }));
       if (this.hasUnsynced()) return false; // a save started while we were waiting
-      this.adopt(data);
+      rows.forEach(([key, { value, rev }]) => {
+        this.cache[key] = value;
+        this.revs[key] = rev;
+        this.base[key] = JSON.stringify(value);
+      });
       return true;
     }catch(e){ return false; }
   },
