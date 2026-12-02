@@ -444,9 +444,10 @@ const BugReportModule = {
       Toast.show('QA hanya bisa memindahkan status dari Retest ke Open, Blocked, Resolved, Closed, atau Rejected.', 'error');
       return null;
     }
-    // Evidence (attachment) required: QA moving to Open / Closed / Rejected, anyone moving Open / In Progress / Resolved to Retest.
+    // Evidence (attachment) required: anyone moving to Closed, QA moving to Open / Rejected, anyone moving Open / In Progress / Resolved to Retest.
     const toCode = this.statusCode(to);
-    const attachRequired = (isQA && ['OPEN', 'CLOSED', 'REJECTED'].includes(toCode))
+    const attachRequired = toCode === 'CLOSED'
+      || (isQA && ['OPEN', 'REJECTED'].includes(toCode))
       || (toCode === 'RETEST' && bugs.some(b => b.status !== to && ['OPEN', 'IN_PROGRESS', 'RESOLVED'].includes(this.statusCode(b.status))));
     return rules.some(r => r.needNote) ? this.askStatusNote(label, attachRequired) : { note: '', attachment: '' };
   },
