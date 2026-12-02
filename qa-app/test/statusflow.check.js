@@ -13,7 +13,7 @@ const { rule } = ctx;
 
 // Dev flow: no note
 assert.deepStrictEqual({ ...rule('OPEN', 'IN_PROGRESS', false) }, { ok: true, needNote: false });
-assert.deepStrictEqual({ ...rule('IN_PROGRESS', 'RETEST', false) }, { ok: true, needNote: false });
+assert.deepStrictEqual({ ...rule('IN_PROGRESS', 'RETEST', false) }, { ok: true, needNote: true });
 assert.deepStrictEqual({ ...rule('RETEST', 'OPEN', false) }, { ok: true, needNote: false });
 // Outside the dev flow: note required
 assert.deepStrictEqual({ ...rule('RETEST', 'CLOSED', false) }, { ok: true, needNote: true });

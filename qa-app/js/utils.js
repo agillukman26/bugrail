@@ -680,11 +680,12 @@ function normPriority(p){ return p === 'Highest' || p === 'Critical' ? 'Urgent' 
 /* Bug status rules, by status code (Master Status). Dev flow Open / In Progress /
    Retest moves freely without a note. QA (permission bugreport_statusQA) may only
    take a bug out of Retest — to Open/Blocked/Resolved/Closed — always with a note.
+   Moving into Retest always needs a note (evidence attachment enforced in bugreport.js).
    Any other move needs a note. Returns { ok, needNote }. */
 function statusTransitionRule(from, to, isQA){
   const DEV_FLOW = ['OPEN', 'IN_PROGRESS', 'RETEST'], QA_TARGETS = ['OPEN', 'BLOCKED', 'RESOLVED', 'CLOSED', 'REJECTED'];
   if (isQA) return { ok: from === 'RETEST' && QA_TARGETS.includes(to), needNote: true };
-  return { ok: true, needNote: !(DEV_FLOW.includes(from) && DEV_FLOW.includes(to)) };
+  return { ok: true, needNote: to === 'RETEST' || !(DEV_FLOW.includes(from) && DEV_FLOW.includes(to)) };
 }
 // Same split for test cases: `id` = internal key, `code` = LOG-0001 shown, numbered per workspace + module prefix.
 /* List sorting: the "id" column sorts by the number people see (not the random
