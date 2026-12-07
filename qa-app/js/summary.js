@@ -7,14 +7,32 @@ const Summary = {
   // default: today only (1 hari); user can widen via date inputs
   filters: { fileId:'', module:'', tester:'', dateFrom: todayISO(), dateTo: todayISO() },
 
+  // Test Case Summary counts every test case: file/module filter only, date filter is for Approval/Bug.
   filteredTC(){
     return TestCaseModule.all().filter(t => {
       if (this.filters.fileId && t.fileId !== this.filters.fileId) return false;
       if (this.filters.module && t.module !== this.filters.module) return false;
-      if (this.filters.dateFrom && t.executionDate && t.executionDate < this.filters.dateFrom) return false;
-      if (this.filters.dateTo && t.executionDate && t.executionDate > this.filters.dateTo) return false;
       return true;
     });
+  },
+  /* Every test case (file/module filter) lands in exactly one bucket, so the three
+     add up to the total: Approved/Rejected = has that decision, Belum di-Approval =
+     no decision yet (Open / no evidence included). Date filter only narrows
+     Approved/Rejected to the day of the decision (approval.at). */
+  approvalCounts(){
+    const { fileId, module, dateFrom, dateTo } = this.filters;
+    const c = { approved:0, rejected:0, pending:0 };
+    TestCaseModule.all().forEach(t => {
+      if (fileId && t.fileId !== fileId) return;
+      if (module && t.module !== module) return;
+      const st = t.approval && t.approval.result;
+      if (st !== 'approved' && st !== 'rejected'){ c.pending++; return; }
+      const day = (t.approval.at || '').slice(0,10);
+      if ((dateFrom || dateTo) && !(day && (!dateFrom || day >= dateFrom) && (!dateTo || day <= dateTo))) return;
+      c[st]++;
+    });
+    c.total = c.approved + c.rejected + c.pending;
+    return c;
   },
   filteredBugs(){
     return BugReportModule.reported().filter(b => {
@@ -63,14 +81,14 @@ const Summary = {
     const sevDist = BUG_LEVELS.distribution('severity', bugs);
     const prioDist = BUG_LEVELS.distribution('priority', bugs);
     const showApproval = approvalEnabled();
-    const a = Dashboard.approvalStats(tcs);
+    const a = this.approvalCounts();
     const aPct = (n) => a.total ? Math.round((n/a.total)*1000)/10 : 0;
     const AC = Dashboard.APPROVAL_COLORS;
 
     document.getElementById('sumBody').innerHTML = `
       <div class="sum-section">
         <div class="sum-section-head"><span class="icon">📋</span><h2 style="color:var(--primary);">TEST CASE SUMMARY</h2></div>
-        <p class="sum-hint">Ringkasan berdasarkan filter yang dipilih</p>
+        <p class="sum-hint">Semua test case sesuai filter File &amp; Module (tidak ikut filter tanggal)</p>
         <div class="sum-card-grid">
           ${this.sumCard('🗂️','Total Module', totalModules, '100% dari keseluruhan', 100, 'var(--primary)')}
           ${this.sumCard('📄','Total Test Case', total, '100% dari keseluruhan', 100, 'var(--primary)')}
@@ -95,14 +113,14 @@ const Summary = {
 
       ${showApproval ? `<div class="sum-section">
         <div class="sum-section-head"><span class="icon">☑️</span><h2 style="color:var(--status-passed);">APPROVAL SUMMARY</h2></div>
-        <p class="sum-hint">Dari ${a.total} test case yang sudah dijalankan dan ber-evidence</p>
+        <p class="sum-hint">Dari ${a.total} test case — Belum di-Approval = semua yang belum di-approve/reject (termasuk Open), tanpa filter tanggal; Approved/Rejected dihitung per tanggal keputusan</p>
         <div class="approval-summary-grid">
           <div class="sum-card-grid">
-            ${this.sumCard('✅','Approved', a.approved, `${aPct(a.approved)}% dari test case siap approval`, aPct(a.approved), AC[0])}
-            ${this.sumCard('❌','Rejected', a.rejected, `${aPct(a.rejected)}% dari test case siap approval`, aPct(a.rejected), AC[1])}
-            ${this.sumCard('⏳','Belum di-Approval', a.pending, `${aPct(a.pending)}% dari test case siap approval`, aPct(a.pending), AC[2])}
+            ${this.sumCard('✅','Approved', a.approved, `${aPct(a.approved)}% dari total`, aPct(a.approved), AC[0])}
+            ${this.sumCard('❌','Rejected', a.rejected, `${aPct(a.rejected)}% dari total`, aPct(a.rejected), AC[1])}
+            ${this.sumCard('⏳','Belum di-Approval', a.pending, `${aPct(a.pending)}% dari total`, aPct(a.pending), AC[2])}
           </div>
-          ${this.donutCard('Distribusi Approval', a.total, 'Siap Approval',
+          ${this.donutCard('Distribusi Approval', a.total, 'Test Case',
             ['Approved','Rejected','Belum di-Approval'], [a.approved, a.rejected, a.pending], AC, 'sumDonutApproval')}
         </div>
       </div>` : ''}
