@@ -148,7 +148,8 @@ const App = {
       bugreport: ['Bug Report', 'Laporan bug terintegrasi dengan Test Case'],
       bugdetail: ['Bug Report', 'Detail bug'],
       summary: ['Summary', 'Rekap progres testing & bug'],
-      report: ['Report', 'Analisa kesiapan go-live untuk PM & BA'],
+      report: ['Report Go Live', 'Analisa kesiapan go-live untuk PM & BA'],
+      reportqa: ['Report QA', 'Aktivitas QA per hari dari Activity Log: run test case, approval, bug'],
       importexport: ['Import & Export', 'Import Test Case, export data, backup & restore'],
       usermanagement: ['User Management', 'Kelola akun login (Admin & User)'],
       rolepermission: ['Role Permission', 'Atur hak akses tiap role'],
@@ -168,6 +169,7 @@ const App = {
     if (page === 'bugdetail') BugReportModule.openDetail(BugReportModule.ui.detailId, true);
     if (page === 'summary') Summary.render();
     if (page === 'report') ReportModule.render();
+    if (page === 'reportqa') ReportQAModule.render();
     if (page === 'masterstatus') MasterStatusModule.render();
     if (page === 'masterlevel') MasterLevelModule.render();
     if (page === 'activitylog') ActivityLogModule.render();
@@ -218,7 +220,7 @@ const App = {
     this.loadAll(); // data is current right away; only the redraw may wait
     this.renderSidebarCounts();
     // Activity log / counters change on every action anywhere, but show on no page but the log.
-    const shown = key !== 'qa_counters' && (key !== 'qa_activity_log' || this.state.currentPage === 'activitylog');
+    const shown = key !== 'qa_counters' && (key !== 'qa_activity_log' || ['activitylog', 'reportqa'].includes(this.state.currentPage));
     if (shown) this.redrawWhenIdle();
   },
   /* Never redraw under someone who is typing (a form, the step editor, inline edit)
@@ -250,6 +252,9 @@ const App = {
     setVisible('dashboard', Auth.can('dashboard'));
     setVisible('summary', Auth.can('summary'));
     setVisible('report', Auth.can('report'));
+    setVisible('reportqa', Auth.can('reportqa'));
+    const reportGroup = document.getElementById('navGroupReport');
+    if (reportGroup) reportGroup.style.display = (Auth.can('report') || Auth.can('reportqa')) ? '' : 'none';
     setVisible('testcase', Auth.can('testcase_read'));
     setVisible('bugreport', Auth.can('bugreport_read'));
     setVisible('masterstatus', Auth.can('master'));
@@ -465,7 +470,7 @@ const App = {
   /* Pages gated purely by Auth.can(); rolepermission/workspace (admin-only)
      and importexport (no gate) are checked separately in canAccessPage(). */
   PAGE_PERMISSIONS: {
-    dashboard: 'dashboard', summary: 'summary', report: 'report', testcase: 'testcase_read',
+    dashboard: 'dashboard', summary: 'summary', report: 'report', reportqa: 'reportqa', testcase: 'testcase_read',
     bugreport: 'bugreport_read', bugdetail: 'bugreport_read', masterstatus: 'master', masterlevel: 'master', usermanagement: 'usermanagement', settings: 'settings',
     activitylog: 'activitylog'
   },

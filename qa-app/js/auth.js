@@ -35,6 +35,7 @@ const Auth = {
     { key: 'dashboard', label: 'Dashboard (lihat)' },
     { key: 'summary', label: 'Summary (lihat)' },
     { key: 'report', label: 'Report Go-Live (lihat & export)' },
+    { key: 'reportqa', label: 'Report QA (lihat aktivitas QA per hari)' },
     { key: 'testcase_create', label: 'Test Case — Tambah' },
     { key: 'testcase_read', label: 'Test Case — Lihat' },
     { key: 'testcase_update', label: 'Test Case — Edit' },
@@ -65,9 +66,9 @@ const Auth = {
      stored in settings.rolePermissions. Admin is always full-access and never
      goes through this matrix (see can(), hardcoded to avoid self-lockout). */
   DEFAULT_ROLE_PERMISSIONS: {
-    pm_ba: { dashboard: true, summary: true, report: true, bugreport_read: true, bugreport_priority: true, bugreport_export: true },
-    qa_internal: { testcase_create: true, testcase_read: true, testcase_update: true, testcase_approve: true, testcase_fileShare: true, testcase_import: true, testcase_export: true, bugreport_fileCreate: true, bugreport_create: true, bugreport_read: true, bugreport_update: true, bugreport_statusQA: true, bugreport_close: true, bugreport_import: true, bugreport_export: true },
-    qa_vendor: { testcase_create: true, testcase_read: true, testcase_update: true, testcase_import: true, testcase_export: true, bugreport_read: true, bugreport_update: true, bugreport_board: true, bugreport_statusQA: true, bugreport_close: true, bugreport_export: true },
+    pm_ba: { dashboard: true, summary: true, report: true, reportqa: true, bugreport_read: true, bugreport_priority: true, bugreport_export: true },
+    qa_internal: { reportqa: true, testcase_create: true, testcase_read: true, testcase_update: true, testcase_approve: true, testcase_fileShare: true, testcase_import: true, testcase_export: true, bugreport_fileCreate: true, bugreport_create: true, bugreport_read: true, bugreport_update: true, bugreport_statusQA: true, bugreport_close: true, bugreport_import: true, bugreport_export: true },
+    qa_vendor: { reportqa: true, testcase_create: true, testcase_read: true, testcase_update: true, testcase_import: true, testcase_export: true, bugreport_read: true, bugreport_update: true, bugreport_board: true, bugreport_statusQA: true, bugreport_close: true, bugreport_export: true },
     user_umum: { testcase_read: true, bugreport_read: true }
   },
 
