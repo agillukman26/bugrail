@@ -4,7 +4,8 @@
 
 const Summary = {
   charts: {},
-  filters: { fileId:'', module:'', tester:'', dateFrom:'', dateTo:'' },
+  // default: today only (1 hari); user can widen via date inputs
+  filters: { fileId:'', module:'', tester:'', dateFrom: todayISO(), dateTo: todayISO() },
 
   filteredTC(){
     return TestCaseModule.all().filter(t => {
@@ -25,47 +26,6 @@ const Summary = {
       if (this.filters.dateTo && reportDay && reportDay > this.filters.dateTo) return false;
       return true;
     });
-  },
-
-  /* Bug count per file, ignoring the file filter itself — lets you spot
-     which file has the most bug reports regardless of which one is picked. */
-  bugCountsByFile(){
-    const base = BugReportModule.reported().filter(b => {
-      if (this.filters.module && b.module !== this.filters.module) return false;
-      if (this.filters.tester && b.tester !== this.filters.tester) return false;
-      const reportDay = b.reportDate ? b.reportDate.slice(0,10) : '';
-      if (this.filters.dateFrom && reportDay && reportDay < this.filters.dateFrom) return false;
-      if (this.filters.dateTo && reportDay && reportDay > this.filters.dateTo) return false;
-      return true;
-    });
-    const counts = {};
-    base.forEach(b => { const id = b.fileId || ''; counts[id] = (counts[id] || 0) + 1; });
-    return Object.entries(counts)
-      .map(([fileId, count]) => ({
-        name: (App.state.files.find(f => f.id === fileId) || { name: 'Tanpa File' }).name,
-        count
-      }))
-      .sort((a, b) => b.count - a.count);
-  },
-
-  bugPerFileCard(){
-    const rows = this.bugCountsByFile();
-    if (!rows.length) return '';
-    const max = rows[0].count || 1;
-    const bars = rows.map(r => `
-      <div class="sum-legend-row">
-        <span class="dot" style="background:var(--status-failed);"></span>
-        <div>
-          <div style="font-size:13px; font-weight:600;">${escapeHtml(r.name)}</div>
-          <div class="sum-legend-bar"><span style="width:${Math.round(r.count/max*100)}%; background:var(--status-failed);"></span></div>
-        </div>
-        <span class="sum-legend-val">${r.count}</span>
-      </div>
-    `).join('');
-    return `<div class="sum-card" style="--card-accent:var(--status-failed); --card-accent-bg:var(--status-failed-bg);">
-      <div class="card-head" style="margin-bottom:10px;"><h3 style="margin:0; font-size:14px;">Bug per File</h3></div>
-      <div class="sum-legend">${bars}</div>
-    </div>`;
   },
 
   renderFilterOptions(){
@@ -102,6 +62,10 @@ const Summary = {
     const resStats = computeBugResolutionStats(bugs);
     const sevDist = BUG_LEVELS.distribution('severity', bugs);
     const prioDist = BUG_LEVELS.distribution('priority', bugs);
+    const showApproval = approvalEnabled();
+    const a = Dashboard.approvalStats(tcs);
+    const aPct = (n) => a.total ? Math.round((n/a.total)*1000)/10 : 0;
+    const AC = Dashboard.APPROVAL_COLORS;
 
     document.getElementById('sumBody').innerHTML = `
       <div class="sum-section">
@@ -129,10 +93,24 @@ const Summary = {
         </div>
       </div>
 
+      ${showApproval ? `<div class="sum-section">
+        <div class="sum-section-head"><span class="icon">☑️</span><h2 style="color:var(--status-passed);">APPROVAL SUMMARY</h2></div>
+        <p class="sum-hint">Dari ${a.total} test case yang sudah dijalankan dan ber-evidence</p>
+        <div class="approval-summary-grid">
+          <div class="sum-card-grid">
+            ${this.sumCard('✅','Approved', a.approved, `${aPct(a.approved)}% dari test case siap approval`, aPct(a.approved), AC[0])}
+            ${this.sumCard('❌','Rejected', a.rejected, `${aPct(a.rejected)}% dari test case siap approval`, aPct(a.rejected), AC[1])}
+            ${this.sumCard('⏳','Belum di-Approval', a.pending, `${aPct(a.pending)}% dari test case siap approval`, aPct(a.pending), AC[2])}
+          </div>
+          ${this.donutCard('Distribusi Approval', a.total, 'Siap Approval',
+            ['Approved','Rejected','Belum di-Approval'], [a.approved, a.rejected, a.pending], AC, 'sumDonutApproval')}
+        </div>
+      </div>` : ''}
+
       <div class="sum-section">
         <div class="sum-section-head"><span class="icon">🐞</span><h2 style="color:var(--status-failed);">BUG REPORT SUMMARY</h2></div>
         <p class="sum-hint">Ringkasan berdasarkan filter yang dipilih</p>
-        <div class="bug-summary-grid">
+        <div class="sum-card-grid">
           <div class="sum-card" style="--card-accent:var(--status-failed); --card-accent-bg:var(--status-failed-bg); justify-content:center;">
             <div class="sum-card-top"><span class="sum-card-icon">🐞</span><span class="sum-card-label">Total Bug</span></div>
             <span class="sum-card-value">${bugs.length}</span>
@@ -144,17 +122,20 @@ const Summary = {
             <span class="sum-card-value">${formatDuration(resStats.avgHours)}</span>
             <span class="sum-card-sub">Open &rarr; Closed, dari ${resStats.resolvedCount} bug terukur</span>
           </div>
+        </div>
+        <div class="approval-summary-grid" style="margin-top:16px;">
           ${this.donutCard('Distribusi Severity', bugs.length, 'Total Bug',
             sevDist.labels, sevDist.counts, sevDist.colors, 'sumDonutSeverity')}
           ${this.donutCard('Distribusi Priority', bugs.length, 'Total Bug',
             prioDist.labels, prioDist.counts, prioDist.colors, 'sumDonutPriority')}
-          ${this.bugPerFileCard()}
         </div>
       </div>
     `;
 
     this.donut('sumDonutSeverity', sevDist.counts, sevDist.colors);
     this.donut('sumDonutPriority', prioDist.counts, prioDist.colors);
+    if (showApproval) this.donut('sumDonutApproval', [a.approved, a.rejected, a.pending], AC);
+    else if (this.charts.sumDonutApproval){ this.charts.sumDonutApproval.destroy(); delete this.charts.sumDonutApproval; }
 
     this._lastData = { total, passed, failed, blocked, notrun, retest, passRate, failRate, bugs, tcs: { totalModules } };
     this._lastTC = tcs;
@@ -491,6 +472,8 @@ const Summary = {
         this.filters[map[id]] = e.target.value; this.render();
       });
     });
+    document.getElementById('sumDateFrom').value = this.filters.dateFrom;
+    document.getElementById('sumDateTo').value = this.filters.dateTo;
     document.getElementById('sumDateFrom').addEventListener('change', e => { this.filters.dateFrom = e.target.value; this.render(); });
     document.getElementById('sumDateTo').addEventListener('change', e => { this.filters.dateTo = e.target.value; this.render(); });
     ['sumDateFrom','sumDateTo'].forEach(id => {

@@ -48,7 +48,7 @@ const BugReportModule = {
   },
 
   ui: {
-    search: '', filters: { module:'', severity:'', priority:'', status:'', tester:'' },
+    search: '', filters: { module:'', severity:'', priority:'', status:'', tester:'', dateFrom:'', dateTo:'' },
     sortKey: 'reportDate', sortDir: 'desc', page: 1, pageSize: 10,
     selected: new Set(), editingId: null, activeFileId: null,
     view: 'table', detailId: null, chatTab: 'comment'
@@ -157,6 +157,10 @@ const BugReportModule = {
       if (filters.priority && normPriority(b.priority) !== filters.priority) return false;
       if (filters.status && b.status !== filters.status) return false;
       if (filters.tester && b.tester !== filters.tester) return false;
+      // same day rule as Summary.filteredBugs, so counts can be cross-checked
+      const reportDay = b.reportDate ? b.reportDate.slice(0,10) : '';
+      if (filters.dateFrom && reportDay && reportDay < filters.dateFrom) return false;
+      if (filters.dateTo && reportDay && reportDay > filters.dateTo) return false;
       return true;
     });
     rows.sort((a, b) => compareRows(a, b, sortKey, sortDir, bugCode));
@@ -712,8 +716,10 @@ const BugReportModule = {
   },
 
   resetFilters(){
-    this.ui.filters = { module:'', severity:'', priority:'', status:'', tester:'' };
+    this.ui.filters = { module:'', severity:'', priority:'', status:'', tester:'', dateFrom:'', dateTo:'' };
     this.ui.page = 1;
+    document.getElementById('bugFilterDateFrom').value = '';
+    document.getElementById('bugFilterDateTo').value = '';
     document.getElementById('bugFilterSeverity').value = '';
     document.getElementById('bugFilterPriority').value = '';
     document.getElementById('bugFilterStatus').value = '';
@@ -1539,6 +1545,11 @@ const BugReportModule = {
         const map = { bugFilterModule:'module', bugFilterSeverity:'severity', bugFilterPriority:'priority', bugFilterStatus:'status', bugFilterTester:'tester' };
         this.ui.filters[map[id]] = e.target.value; this.ui.page = 1; this.render();
       });
+    });
+    [['bugFilterDateFrom','dateFrom'], ['bugFilterDateTo','dateTo']].forEach(([id, key]) => {
+      const el = document.getElementById(id);
+      el.addEventListener('change', e => { this.ui.filters[key] = e.target.value; this.ui.page = 1; this.render(); });
+      el.addEventListener('click', () => { if (el.showPicker) el.showPicker(); });
     });
     document.getElementById('bugFilterResetBtn').addEventListener('click', () => this.resetFilters());
     document.querySelectorAll('#bugTable thead th.sortable').forEach(th => {
