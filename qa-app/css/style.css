@@ -775,6 +775,7 @@ table.data-table th.center, table.data-table td.center{text-align:center;}
   background:var(--surface); border:1px solid var(--border); border-radius:var(--radius-s);
   padding:10px 12px; cursor:grab; box-shadow:var(--shadow-s); display:flex; flex-direction:column; gap:6px;
 }
+.board-card[draggable="false"]{cursor:pointer;}
 .board-card:hover{border-color:var(--primary);}
 .board-card.dragging{opacity:.4;}
 .board-card-top{display:flex; align-items:center; justify-content:space-between;}
