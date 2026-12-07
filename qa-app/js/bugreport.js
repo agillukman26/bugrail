@@ -193,8 +193,6 @@ const BugReportModule = {
     ['bugImportBtn', 'bugImportTemplateBtn'].forEach(id => { document.getElementById(id).style.display = canImport ? '' : 'none'; });
     ['bugExportExcelBtn', 'bugExportCsvBtn'].forEach(id => { document.getElementById(id).style.display = canExport ? '' : 'none'; });
     document.getElementById('bugExportDropdown').style.display = canImport || canExport ? '' : 'none';
-    document.getElementById('bugViewToggle').querySelector('[data-view="board"]').style.display = Auth.can('bugreport_board') ? '' : 'none';
-    if (!Auth.can('bugreport_board') && this.ui.view === 'board') this.ui.view = 'table';
 
     this.renderFilterOptions();
     const rows = this.filtered();
@@ -231,6 +229,7 @@ const BugReportModule = {
     bulkBar.querySelector('.count').textContent = this.ui.selected.size;
     document.getElementById('bugBulkDeleteBtn').style.display = canDelete ? '' : 'none';
     document.getElementById('bugBulkStatusSelect').style.display = canEdit ? '' : 'none';
+    document.getElementById('bugBulkPrioritySelect').style.display = Auth.can('bugreport_priority') ? '' : 'none'; // same lock as the form
     document.getElementById('bugTableBody').innerHTML = pageRows.map(b => `
       <tr class="row-clickable" data-id="${b.id}">
         <td><input type="checkbox" class="checkbox bug-row-check" data-id="${b.id}" ${this.ui.selected.has(b.id)?'checked':''}></td>
@@ -320,6 +319,7 @@ const BugReportModule = {
   renderBoard(rows){
     const wrap = document.getElementById('bugBoardWrap');
     const columns = this.statusMaster().slice().sort((a,b) => a.order - b.order);
+    const canDrag = Auth.can('bugreport_board'); // without it the board is view-only
     wrap.innerHTML = columns.map(col => {
       const items = rows.filter(b => b.status === col.name);
       return `
@@ -330,7 +330,7 @@ const BugReportModule = {
           </div>
           <div class="board-col-body" data-status="${escapeHtml(col.name)}">
             ${items.map(b => `
-              <div class="board-card" draggable="true" data-id="${b.id}">
+              <div class="board-card" draggable="${canDrag}" data-id="${b.id}">
                 <div class="board-card-top">
                   <span class="mono" style="font-size:11px;">${this.bugKeyLink(b)}</span>
                   ${this.severityBadge(b.severity)}
@@ -354,6 +354,7 @@ const BugReportModule = {
       });
       card.addEventListener('dragend', () => card.classList.remove('dragging'));
     });
+    if (!canDrag) return;
     wrap.querySelectorAll('.board-col-body').forEach(colBody => {
       colBody.addEventListener('dragover', e => { e.preventDefault(); colBody.classList.add('drag-over'); });
       colBody.addEventListener('dragleave', () => colBody.classList.remove('drag-over'));
@@ -713,6 +714,8 @@ const BugReportModule = {
     statusEl.innerHTML = `<option value="">${statusEl.dataset.label}</option>` +
       this.statusOptions(this.ui.filters.status, this.uniqueValues('status'));
     document.getElementById('bugBulkStatusSelect').innerHTML = `<option value="">Ubah status ke...</option>` + this.statusOptions();
+    document.getElementById('bugBulkPrioritySelect').innerHTML = `<option value="">Ubah priority ke...</option>` +
+      BUG_LEVELS.names('priority').map(v => `<option value="${escapeHtml(v)}">${escapeHtml(v)}</option>`).join('');
   },
 
   resetFilters(){
@@ -1195,6 +1198,19 @@ const BugReportModule = {
     Toast.show(`Status ${changed} bug diubah menjadi ${status}.`, 'success');
   },
 
+  async bulkUpdatePriority(priority){
+    if (!this.ui.selected.size || !priority || !Auth.can('bugreport_priority')) return;
+    const targets = App.state.bugs.filter(b => this.ui.selected.has(b.id) && normPriority(b.priority) !== priority);
+    if (!targets.length){ Toast.show(`Semua bug terpilih sudah ber-priority ${priority}.`, 'info'); return; }
+    const ok = await confirmDialog('Ubah Priority?', `${targets.length} bug akan diubah priority-nya menjadi ${priority}.`);
+    if (!ok) return;
+    targets.forEach(b => { b.priority = priority; });
+    App.saveBugs();
+    this.render();
+    ActivityLog.record('bugreport_update', `${targets.length} bug priority diubah menjadi ${priority} (bulk): ${targets.map(bugCode).join(', ')}`);
+    Toast.show(`Priority ${targets.length} bug diubah menjadi ${priority}.`, 'success');
+  },
+
   printOne(id){
     App.goTo('bugreport');
     this.openForm(id);
@@ -1561,6 +1577,7 @@ const BugReportModule = {
     });
     document.getElementById('bugBulkDeleteBtn').addEventListener('click', () => this.bulkDelete());
     document.getElementById('bugBulkStatusSelect').addEventListener('change', e => { this.bulkUpdateStatus(e.target.value); e.target.value=''; });
+    document.getElementById('bugBulkPrioritySelect').addEventListener('change', e => { this.bulkUpdatePriority(e.target.value); e.target.value=''; });
 
     document.getElementById('bugExportExcelBtn').addEventListener('click', () => this.exportExcel());
     document.getElementById('bugExportCsvBtn').addEventListener('click', () => this.exportCSV());

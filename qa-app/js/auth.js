@@ -53,7 +53,7 @@ const Auth = {
     { key: 'bugreport_priority', label: 'Bug Report — Ubah Priority (tanpa ini Priority terkunci; tanpa Edit = hanya Priority yang bisa diubah)' },
     { key: 'bugreport_import', label: 'Bug Report — Import' },
     { key: 'bugreport_export', label: 'Bug Report — Export' },
-    { key: 'bugreport_board', label: 'Bug Report — Board (drag & drop)' },
+    { key: 'bugreport_board', label: 'Bug Report — Board drag & drop ubah status (tanpa ini Board hanya bisa dilihat)' },
     { key: 'bugreport_close', label: 'Bug Report — Ubah status ke Closed' },
     { key: 'bugreport_statusQA', label: 'Bug Report — Status QA (hanya dari Retest ke Open/Blocked/Resolved/Closed/Rejected, wajib keterangan)' },
     { key: 'master', label: 'Master — Status Bug Report, Severity & Priority' },
