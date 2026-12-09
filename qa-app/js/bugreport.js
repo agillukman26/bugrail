@@ -238,6 +238,7 @@ const BugReportModule = {
         <td class="truncate" title="${escapeHtml(b.title)}">${b.title ? escapeHtml(b.title) : '<span class="text-faint">(draft — isi judul)</span>'}</td>
         <td class="truncate" title="${escapeHtml(b.module)}">${escapeHtml(b.module)}</td>
         <td>${this.severityBadge(b.severity)}</td>
+        <td>${this.priorityBadge(b.priority)}</td>
         <td>${this.statusBadge(b.status)}</td>
         <td title="${escapeHtml(b.tester || '')}">${escapeHtml(userName(b.tester) || '-')}</td>
         <td>${formatDate(b.reportDate)}</td>
