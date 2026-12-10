@@ -123,7 +123,7 @@ const TestCaseModule = {
     let rows = this.all().filter(tc => {
       if (activeFileId && tc.fileId !== activeFileId) return false;
       if (search){
-        const hay = `${tcCode(tc)} ${tc.module} ${tc.roleUser||''} ${tc.scenario} ${tc.testCase||''} ${tc.preconditions||''} ${stripHtml(tc.steps||'')} ${tc.testData||''} ${tc.expectedResult||''} ${tc.actualResult||''} ${tc.evidence||''}`.toLowerCase();
+        const hay = `${tcCode(tc)} ${tc.module} ${tc.roleUser||''} ${tc.scenario} ${tc.testCase||''} ${tc.preconditions||''} ${stripHtml(tc.steps||'')} ${tc.testData||''} ${tc.expectedResult||''} ${tc.actualResult||''} ${tc.evidence||''} ${tc.approval?.note||''}`.toLowerCase();
         const words = search.toLowerCase().trim().split(/\s+/).filter(Boolean);
         if (!words.every(w => hay.includes(w))) return false;
       }
