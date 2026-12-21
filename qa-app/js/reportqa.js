@@ -10,7 +10,7 @@ const ReportQAModule = {
   filters: { fileId: '', user: '', dateFrom: '', dateTo: '' },
   NO_MODULE: '(tanpa module)',
   STATUS_KEY: { Passed: 'passed', Failed: 'failed', Blocked: 'blocked', Retest: 'retest' },
-  KIND_LABEL: { run: 'Run Test Case', approve: 'Approve', reject: 'Reject', bug: 'Bug Dibuat', bugStatus: 'Update Status Bug' },
+  KIND_LABEL: { create: 'Buat Test Case', edit: 'Edit Test Case', run: 'Run Test Case', approve: 'Approve', reject: 'Reject', bug: 'Bug Dibuat', bugStatus: 'Update Status Bug' },
 
   // Activity ts is a full ISO time, so the day can be the user's local day (WIB), not UTC.
   localDay(iso){ return iso ? new Date(iso).toLocaleDateString('sv-SE') : ''; },
@@ -19,6 +19,10 @@ const ReportQAModule = {
      Must match the label texts in ActivityLog.record() calls. */
   parse(label){
     let m;
+    if ((m = /^Test Case (\S+) dibuat$/.exec(label))) return { kind: 'create', code: m[1] };
+    if ((m = /^(\d+) (?:test case di-import|Test Case digenerate via AI)/.exec(label))) return { kind: 'create', count: +m[1] };
+    if ((m = /^Test Case (\S+) diperbarui$/.exec(label))) return { kind: 'edit', code: m[1] };
+    if ((m = /^(\d+) test case diperbarui dari import/.exec(label))) return { kind: 'edit', count: +m[1] };
     if ((m = /^Test Case (\S+) di-approve$/.exec(label))) return { kind: 'approve', code: m[1] };
     if ((m = /^Test Case (\S+) di-reject:/.exec(label))) return { kind: 'reject', code: m[1] };
     if ((m = /^Test Case (\S+) status diubah dari \S+ ke (\S+) \(Run\)$/.exec(label))) return { kind: 'run', code: m[1], status: m[2] };
@@ -43,9 +47,9 @@ const ReportQAModule = {
     }).sort((a, b) => a.ts.localeCompare(b.ts));
   },
 
-  blank(){ return { run: 0, passed: 0, failed: 0, blocked: 0, retest: 0, approve: 0, reject: 0, bug: 0, bugStatus: 0 }; },
+  blank(){ return { create: 0, edit: 0, run: 0, passed: 0, failed: 0, blocked: 0, retest: 0, approve: 0, reject: 0, bug: 0, bugStatus: 0 }; },
   // Total work = every action once. Passed/Failed/... are a breakdown of run, so not added again.
-  work(m){ return m.run + m.approve + m.reject + m.bug + m.bugStatus; },
+  work(m){ return m.create + m.edit + m.run + m.approve + m.reject + m.bug + m.bugStatus; },
 
   // One pass over the log: totals, per module and per user share the same counting.
   build(){
@@ -68,7 +72,7 @@ const ReportQAModule = {
         if (k) b[k] += n;
       });
     };
-    const lastRun = new Map(); // user|code -> latest run in range: a test case run 3x counts once
+    const lastRun = new Map(); // kind|user|code -> latest run/edit in range: a test case run or edited 3x counts once
     const rows = [];
 
     this.entries().forEach(e => {
@@ -79,10 +83,10 @@ const ReportQAModule = {
       const moduleName = (item && item.module) || this.NO_MODULE;
       const email = e.actorEmail || '-';
       rows.push({ e, p, moduleName });
-      if (p.kind === 'run' && p.code) lastRun.set(`${email}|${p.code}`, { moduleName, email, status: p.status || (item && item.status) });
+      if ((p.kind === 'run' || p.kind === 'edit') && p.code) lastRun.set(`${p.kind}|${email}|${p.code}`, { kind: p.kind, moduleName, email, status: p.status || (item && item.status) });
       else add(moduleName, email, p.kind, p.count || 1, p.status);
     });
-    lastRun.forEach(r => add(r.moduleName, r.email, 'run', 1, r.status));
+    lastRun.forEach(r => add(r.moduleName, r.email, r.kind, 1, r.status));
 
     const sorted = obj => Object.entries(obj).sort((a, b) => this.work(b[1]) - this.work(a[1]) || a[0].localeCompare(b[0]));
     return { total, modules: sorted(modules), users: sorted(users), rows };
@@ -99,7 +103,9 @@ const ReportQAModule = {
   /* Plain-language lines for the manager, shared by the page and the copied text. */
   summaryLines({ total: t, modules }){
     const lines = [];
-    if (this.work(t)) lines.push(`Total ${this.work(t)} aktivitas: ${t.run} run test case, ${t.approve} approve, ${t.reject} reject, ${t.bug} bug dibuat, ${t.bugStatus} update bug.`);
+    if (this.work(t)) lines.push(`Total ${this.work(t)} aktivitas: ${t.create} test case dibuat, ${t.edit} test case diedit, ${t.run} run test case, ${t.approve} approve, ${t.reject} reject, ${t.bug} bug dibuat, ${t.bugStatus} update bug.`);
+    if (t.create) lines.push(`Membuat ${t.create} test case baru — ${this.topList(modules, 'create')}.`);
+    if (t.edit) lines.push(`Mengedit ${t.edit} test case — ${this.topList(modules, 'edit')}.`);
     if (t.run){
       const res = [['Passed', t.passed], ['Failed', t.failed], ['Blocked', t.blocked], ['Retest', t.retest]]
         .filter(([, n]) => n).map(([s, n]) => `${n} ${s}`).join(', ');
@@ -123,7 +129,7 @@ const ReportQAModule = {
   /* Count table as plain arrays (page, Excel and PDF all use it): columns that are
      0 everywhere are dropped, last row is the Total. */
   tableData(firstCol, list){
-    const cols = [['run','Run'], ['passed','Passed'], ['failed','Failed'], ['blocked','Blocked'], ['retest','Retest'],
+    const cols = [['create','TC Dibuat'], ['edit','TC Diedit'], ['run','Run'], ['passed','Passed'], ['failed','Failed'], ['blocked','Blocked'], ['retest','Retest'],
       ['approve','Approved'], ['reject','Rejected'], ['bug','Bug Dibuat'], ['bugStatus','Update Bug']]
       .filter(([k]) => list.some(([, m]) => m[k]));
     return {
@@ -247,7 +253,9 @@ const ReportQAModule = {
 
       <div class="sum-section">
         <div class="sum-card-grid">
-          ${card('📊','Total Aktivitas', this.work(t), 'run + approve + reject + bug + update bug', 'var(--text)')}
+          ${card('📊','Total Aktivitas', this.work(t), 'buat TC + edit TC + run + approve + reject + bug + update bug', 'var(--text)')}
+          ${card('📝','Test Case Dibuat', t.create, 'test case baru (manual / import / AI)', 'var(--primary)')}
+          ${card('✏️','Test Case Diedit', t.edit, 'test case diubah (dihitung sekali per TC)', 'var(--primary)')}
           ${card('▶️','Test Case Dijalankan', t.run, t.run ? `pass rate ${Math.round(t.passed / t.run * 100)}%` : '-', 'var(--primary)')}
           ${card('🟢','Passed', t.passed, t.run ? `dari ${t.run} run` : '-', 'var(--status-passed)')}
           ${card('✅','Approved', t.approve, 'hasil testing disetujui', 'var(--status-passed)')}
@@ -279,7 +287,7 @@ const ReportQAModule = {
         </table></div>
       </details>` : ''}
 
-      <p class="sum-hint" style="margin-top:14px;">Sumber: Activity Log (${ActivityLog.MAX_ENTRIES} aktivitas terakhir). Test case yang di-run berkali-kali dihitung sekali, pakai hasil terakhir.${this.filters.fileId ? ' Dengan filter file, aksi bulk / import (tanpa kode test case/bug) tidak ikut terhitung.' : ''}</p>
+      <p class="sum-hint" style="margin-top:14px;">Sumber: Activity Log (${ActivityLog.MAX_ENTRIES} aktivitas terakhir). Test case yang di-run / diedit berkali-kali dihitung sekali (run pakai hasil terakhir).${this.filters.fileId ? ' Dengan filter file, aksi bulk / import (tanpa kode test case/bug) tidak ikut terhitung.' : ''}</p>
     `;
 
     document.getElementById('rqaFile').onchange = e => { this.filters.fileId = e.target.value; this.render(); };
@@ -301,7 +309,7 @@ const ReportQAModule = {
     const out = [`*Report QA — ${who}*`, this.filterLabel(), '', ...this.summaryLines(data).map(l => `• ${l}`)];
     if (!this.filters.user && data.users.length > 1){
       out.push('', 'Per QA:');
-      data.users.forEach(([email, m]) => out.push(`• ${userName(email)}: total ${this.work(m)} — run ${m.run} (Passed ${m.passed}, Failed ${m.failed}), approve ${m.approve}, reject ${m.reject}, bug ${m.bug}, update bug ${m.bugStatus}`));
+      data.users.forEach(([email, m]) => out.push(`• ${userName(email)}: total ${this.work(m)} — buat TC ${m.create}, edit TC ${m.edit}, run ${m.run} (Passed ${m.passed}, Failed ${m.failed}), approve ${m.approve}, reject ${m.reject}, bug ${m.bug}, update bug ${m.bugStatus}`));
     }
     return out.join('\n');
   },

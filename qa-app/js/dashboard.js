@@ -7,11 +7,14 @@
 const Dashboard = {
   charts: {},
   APPROVAL_COLORS: ['#1E9E6B', '#D64550', '#E0A526'], // Approved, Rejected, Belum di-Approval
+  PROGRESS_INFO: 'Progress = jumlah test case Passed ÷ total test case. Status Open, Blocked, Failed dan Retest belum dihitung selesai.',
+  STATUS_LABELS:['Open', 'Passed', 'Blocked', 'Failed', 'Retest'],
+  STATUS_COLORS: ['#8A93A6', '#1E9E6B', '#D98A2B', '#D64550', '#7B5FCB'], // = --status-* (canvas can't read CSS vars)
 
-  /* 'approved' | 'rejected' | 'pending' (executed w/ evidence, not yet validated) | null (not approvable yet) */
+  /* 'approved' | 'rejected' | 'pending' (Passed, not yet validated) | null (not approvable) */
   approvalState(tc){
     if (tc.approval) return tc.approval.result;
-    return tc.status && tc.status !== 'Open' && String(tc.evidence || '').trim() ? 'pending' : null;
+    return tc.status === 'Passed' ? 'pending' : null;
   },
 
   approvalStats(tcs){
@@ -51,6 +54,7 @@ const Dashboard = {
     document.getElementById('dashBody').innerHTML = `
       <div class="sum-section">
         <div class="sum-section-head"><span class="icon">📋</span><h2 style="color:var(--primary);">DASHBOARD</h2></div>
+        <div class="approval-summary-grid">
         <div class="sum-card-grid">
           ${this.sumCard('🗂️','Total Module', s.totalModule, '100% dari keseluruhan', 100, 'var(--primary)')}
           ${this.sumCard('📄','Total Test Case', s.totalTC, '100% dari keseluruhan', 100, 'var(--primary)')}
@@ -60,11 +64,14 @@ const Dashboard = {
           ${this.sumCard('❌','Total Failed', s.failed, `${pct(s.failed)}% dari total test case`, pct(s.failed), 'var(--status-failed)')}
           ${this.sumCard('🔄','Total Retest', s.retest, `${pct(s.retest)}% dari total test case`, pct(s.retest), 'var(--status-retest)')}
         </div>
+        ${this.donutCard('Distribusi Status', s.totalTC, 'Test Case',
+          this.STATUS_LABELS, [s.notrun, s.passed, s.blocked, s.failed, s.retest], this.STATUS_COLORS, 'dashDonutStatus')}
+        </div>
       </div>
 
       <div class="sum-section sum-overall">
         <div style="flex:1; min-width:240px;">
-          <div class="card-head" style="margin-bottom:10px;"><h3 style="margin:0;">Overall Test Case Progress</h3></div>
+          <div class="card-head" style="margin-bottom:10px;"><h3 style="margin:0;">Overall Test Case Progress ${this.infoBtn(this.PROGRESS_INFO)}</h3></div>
           <div class="progress-bar-outer"><span style="width:${passRate}%; background:var(--status-passed);"></span></div>
         </div>
         <div>
@@ -74,8 +81,7 @@ const Dashboard = {
       </div>
 
       ${showApproval ? `<div class="sum-section">
-        <div class="sum-section-head"><span class="icon">☑️</span><h2 style="color:var(--status-passed);">APPROVAL SUMMARY</h2></div>
-        <p class="sum-hint">Dari ${a.total} test case yang sudah dijalankan dan ber-evidence</p>
+        <div class="sum-section-head" style="margin-bottom:16px;"><span class="icon">☑️</span><h2 style="color:var(--status-passed);">APPROVAL SUMMARY</h2>${this.infoBtn(`Dari ${a.total} test case — Belum di-Approval = test case Passed yang belum di-approve/reject. Dashboard menghitung semua tanggal.`)}</div>
         <div class="approval-summary-grid">
           <div class="sum-card-grid">
             ${this.sumCard('✅','Approved', a.approved, `${aPct(a.approved)}% dari test case siap approval`, aPct(a.approved), this.APPROVAL_COLORS[0])}
@@ -120,6 +126,7 @@ const Dashboard = {
       </div>` : ''}
     `;
 
+    this.donut('dashDonutStatus', [s.notrun, s.passed, s.blocked, s.failed, s.retest], this.STATUS_COLORS);
     this.donut('dashDonutSeverity', s.sevDist.counts, s.sevDist.colors);
     this.donut('dashDonutPriority', s.prioDist.counts, s.prioDist.colors);
     this.renderBar(tcs);
@@ -129,6 +136,11 @@ const Dashboard = {
     } else {
       ['dashDonutApproval','approvalBar'].forEach(k => { if (this.charts[k]){ this.charts[k].destroy(); delete this.charts[k]; } });
     }
+  },
+
+  // Small round "i": click/tap opens a popover with `text` (listener at the bottom of this file). Dashboard + Summary.
+  infoBtn(text){
+    return `<button type="button" class="info-btn" data-info="${escapeHtml(text)}" aria-label="Informasi" aria-expanded="false">i</button>`;
   },
 
   sumCard(icon, label, value, sub, pct, color){
@@ -225,3 +237,27 @@ const Dashboard = {
   },
 
 };
+
+/* Popover for .info-btn ("i"), reusing the Report tip look. Click again / outside / Esc / scroll = close. */
+document.addEventListener('click', e => {
+  const btn = e.target.closest('.info-btn');
+  const open = document.querySelector('.info-tip');
+  if (open && open.contains(e.target)) return;
+  const same = open && open._btn === btn;
+  if (open){ open._btn.setAttribute('aria-expanded', 'false'); open.remove(); }
+  if (!btn || same) return;
+  const tip = document.createElement('div');
+  tip.className = 'rpt-tip info-tip';
+  tip.setAttribute('role', 'tooltip');
+  tip.textContent = btn.dataset.info;
+  tip._btn = btn;
+  document.body.appendChild(tip);
+  const r = btn.getBoundingClientRect();
+  tip.style.top = `${r.bottom + 6}px`;
+  tip.style.left = `${Math.max(8, Math.min(r.left, innerWidth - tip.offsetWidth - 8))}px`;
+  btn.setAttribute('aria-expanded', 'true');
+});
+const closeInfoTip = () => { const t = document.querySelector('.info-tip'); if (t){ t._btn.setAttribute('aria-expanded', 'false'); t.remove(); } };
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeInfoTip(); });
+addEventListener('scroll', closeInfoTip, true);
+addEventListener('resize', closeInfoTip);

@@ -228,7 +228,7 @@ const TestCaseModule = {
               ${canCreate ? `<button class="dropdown-item" data-act="dup" data-id="${tc.id}">⧉ Duplicate</button>` : ''}
               ${canApprove && approvalEnabled(tc.fileId) && tc.status && tc.status !== 'Open' && String(tc.evidence || '').trim() ? `<button class="dropdown-item" data-act="approval" data-id="${tc.id}">${tc.approval ? '✎ Edit Approval' : '☑ Approval'}</button>` : ''}
               ${canDelete ? `<button class="dropdown-item" data-act="del" data-id="${tc.id}">🗑 Hapus</button>` : ''}
-              ${tc.status === 'Failed' && canCreateBug ? `<button class="dropdown-item" data-act="bug" data-id="${tc.id}">🐞 Create Bug</button>` : ''}
+              ${(tc.status === 'Failed' || tc.status === 'Blocked') && canCreateBug ? `<button class="dropdown-item" data-act="bug" data-id="${tc.id}">🐞 Create Bug</button>` : ''}
             </div>
           </div>
         </td>
@@ -301,12 +301,21 @@ const TestCaseModule = {
       note = await promptDialog(`Reject ${tcCode(tc)}`, 'Alasan reject (wajib)', tc.approval?.note || '', 'Reject');
       if (!note) return;
     }
+    // Keep every earlier decision (e.g. Rejected -> bug fixed -> Approved) as history.
+    if (tc.approval) tc.approvalHistory = [...(tc.approvalHistory || []), tc.approval];
     tc.approval = { result, by: Auth.currentEmail(), at: nowISO(), note };
     App.saveTestcases();
     this.closeExecute();
     ActivityLog.record('testcase_update', `Test Case ${tcCode(tc)} ${result === 'approved' ? 'di-approve' : `di-reject: ${note}`}`);
     Toast.show(`Test case ${tcCode(tc)} ${result === 'approved' ? 'di-approve' : 'di-reject'}.`, result === 'approved' ? 'success' : 'info');
     this.render();
+  },
+  // Earlier approval decisions, newest first ('' when none).
+  approvalHistoryHtml(tc){
+    const h = tc.approvalHistory || [];
+    if (!h.length) return '';
+    return `<div style="font-size:12px; margin-top:6px;"><div class="text-faint" style="font-weight:600;">Riwayat approval</div>
+      ${h.slice().reverse().map(a => `<div style="margin-top:3px; white-space:pre-wrap; word-break:break-word;"><span style="color:var(--status-${a.result === 'approved' ? 'passed' : 'failed'}); font-weight:700;">${a.result === 'approved' ? '✓ Approved' : '✗ Rejected'}</span> <span class="text-faint">oleh ${escapeHtml(userName(a.by) || a.by || '-')} · ${formatDateTime(a.at)}</span>${a.note ? `<br>Alasan: ${this.noteWithLinkIcons(a.note)}` : ''}</div>`).join('')}</div>`;
   },
   approvalCell(a){
     if (!a) return '-';
@@ -698,7 +707,8 @@ Alasan: ${a.note}` : ''}`);
           ${sideField('Status', this.statusBadge(tc.status))}
           ${tc.approval && approvalEnabled(tc.fileId) ? sideField('Approval', `<span style="color:var(--status-${tc.approval.result === 'approved' ? 'passed' : 'failed'}); font-weight:700;">${tc.approval.result === 'approved' ? '✓ Approved' : '✗ Rejected'}</span>
             <div class="text-faint" style="font-size:12px; margin-top:2px;">oleh ${escapeHtml(userName(tc.approval.by) || '-')} · ${formatDateTime(tc.approval.at)}</div>
-            ${tc.approval.note ? `<div style="font-size:12.5px; margin-top:2px; white-space:pre-wrap; word-break:break-word;">Alasan: ${this.noteWithLinkIcons(tc.approval.note)}</div>` : ''}`) : ''}
+            ${tc.approval.note ? `<div style="font-size:12.5px; margin-top:2px; white-space:pre-wrap; word-break:break-word;">Alasan: ${this.noteWithLinkIcons(tc.approval.note)}</div>` : ''}
+            ${this.approvalHistoryHtml(tc)}`) : ''}
           ${sideField('Execution Date', tc.executionDate ? formatDate(tc.executionDate) : '-')}
           ${sideField('Dibuat oleh', escapeHtml(tc.createdBy || '-'))}
         </div>
@@ -715,7 +725,7 @@ Alasan: ${a.note}` : ''}`);
     // Edit Approval: show the current decision so the validator knows what they're changing
     const cur = document.getElementById('runApprovalCurrent');
     cur.hidden = !(approval && tc.approval);
-    cur.innerHTML = approval && tc.approval ? `Saat ini: <b style="color:var(--status-${tc.approval.result === 'approved' ? 'passed' : 'failed'});">${tc.approval.result === 'approved' ? '✓ Approved' : '✗ Rejected'}</b> oleh ${escapeHtml(userName(tc.approval.by) || '-')} · ${formatDateTime(tc.approval.at)}${tc.approval.note ? `<br>Alasan: ${this.noteWithLinkIcons(tc.approval.note)}` : ''}` : '';
+    cur.innerHTML = approval && tc.approval ? `Saat ini: <b style="color:var(--status-${tc.approval.result === 'approved' ? 'passed' : 'failed'});">${tc.approval.result === 'approved' ? '✓ Approved' : '✗ Rejected'}</b> oleh ${escapeHtml(userName(tc.approval.by) || '-')} · ${formatDateTime(tc.approval.at)}${tc.approval.note ? `<br>Alasan: ${this.noteWithLinkIcons(tc.approval.note)}` : ''}${this.approvalHistoryHtml(tc)}` : '';
     document.getElementById('runScenario').textContent = tc.scenario;
     document.getElementById('runExpected').textContent = tc.expectedResult || '-';
     const f = document.getElementById('runForm');
@@ -760,7 +770,7 @@ Alasan: ${a.note}` : ''}`);
     if (!Auth.can('testcase_create')) return;
     const tc = this.all().find(t => t.id === id);
     const newId = this.nextCode(tc.module, tc.fileId);
-    App.state.testcases.push({ ...tc, id: IdGen.uid('TC'), code: newId, fileId: tc.fileId, status:'Open', actualResult:'', evidence:'', executionDate:'', approval: undefined, createdBy: Auth.currentEmail() || '', createdAt: nowISO() });
+    App.state.testcases.push({ ...tc, id: IdGen.uid('TC'), code: newId, fileId: tc.fileId, status:'Open', actualResult:'', evidence:'', executionDate:'', approval: undefined, approvalHistory: undefined, createdBy: Auth.currentEmail() || '', createdAt: nowISO() });
     App.saveTestcases();
     this.render();
     Toast.show(`Duplikat dibuat sebagai ${newId}.`, 'success');

@@ -208,7 +208,7 @@ const BugReportModule = {
       const searchingNow = !!this.ui.search || Object.values(this.ui.filters).some(Boolean);
       document.getElementById('bugEmptyGlyph').textContent = searchingNow ? '🔍' : '🐞';
       document.getElementById('bugEmptyTitle').textContent = searchingNow ? 'Data tidak ditemukan' : 'Belum ada Bug Report';
-      document.getElementById('bugEmptyDesc').textContent = searchingNow ? 'Coba kata kunci atau filter lain.' : 'Buat bug baru, atau klik "Create Bug" pada Test Case berstatus Failed.';
+      document.getElementById('bugEmptyDesc').textContent = searchingNow ? 'Coba kata kunci atau filter lain.' : 'Buat bug baru, atau klik "Create Bug" pada Test Case berstatus Failed atau Blocked.';
       document.getElementById('bugEmptyAddBtn').style.display = searchingNow ? 'none' : (Auth.can('bugreport_create') ? '' : 'none');
     }
     document.getElementById('bugTableWrap').style.display = (total && !isBoard) ? 'block' : 'none';
@@ -1203,8 +1203,6 @@ const BugReportModule = {
     if (!this.ui.selected.size || !priority || !Auth.can('bugreport_priority')) return;
     const targets = App.state.bugs.filter(b => this.ui.selected.has(b.id) && normPriority(b.priority) !== priority);
     if (!targets.length){ Toast.show(`Semua bug terpilih sudah ber-priority ${priority}.`, 'info'); return; }
-    const ok = await confirmDialog('Ubah Priority?', `${targets.length} bug akan diubah priority-nya menjadi ${priority}.`);
-    if (!ok) return;
     targets.forEach(b => { b.priority = priority; });
     App.saveBugs();
     this.render();
@@ -1285,15 +1283,16 @@ const BugReportModule = {
             const norm = v => String(v || '').trim().replace(/\s+/g, ' ').toLowerCase();
             let testCaseId = this.tcIdFromCode(tcRef);
             /* Test Case ID from another environment / workspace (numbers are re-made on import):
-               link the test case in this file with the same Module + Scenario instead — Failed and
+               link the test case in this file with the same Module + Scenario instead — Failed/Blocked and
                not yet linked to a bug first, so repeated scenarios go to one test case each. */
             const found = testCaseId && App.state.testcases.find(t => t.id === testCaseId);
             if (!found || fileWorkspace(found.fileId) !== fileWorkspace(this.ui.activeFileId)){
               const mod = norm(r.Module || r.module || sheetModule), scen = norm(r.Scenario || r.scenario);
               const linked = t => App.state.bugs.some(b => b.testCaseId === t.id && !this.isDraft(b)) ? 1 : 0;
+              const bugWorthy = t => t.status === 'Failed' || t.status === 'Blocked' ? 0 : 1;
               const byText = scen && App.state.testcases
                 .filter(t => t.fileId === this.ui.activeFileId && norm(t.module) === mod && norm(t.scenario) === scen)
-                .sort((a, b) => linked(a) - linked(b) || (a.status === 'Failed' ? 0 : 1) - (b.status === 'Failed' ? 0 : 1))[0];
+                .sort((a, b) => linked(a) - linked(b) || bugWorthy(a) - bugWorthy(b))[0];
               if (byText) testCaseId = byText.id;
             }
             if (tcRef && !testCaseId) unknownTc.add(tcRef);
@@ -1437,11 +1436,11 @@ const BugReportModule = {
       device:'Samsung A54', buildVersion:'v1.2.3', attachments:''
     };
 
-    /* Inside a file: one row per Failed test case that has no bug yet, everything
+    /* Inside a file: one row per Failed/Blocked test case that has no bug yet, everything
        filled from the test case — the tester only types the Bug Title (yellow).
        Rows left without a title are skipped on import. */
     const failed = this.ui.activeFileId
-      ? App.state.testcases.filter(t => t.fileId === this.ui.activeFileId && t.status === 'Failed' && !App.state.bugs.some(b => b.testCaseId === t.id && !this.isDraft(b))) // still a draft: list it so the import fills it
+      ? App.state.testcases.filter(t => t.fileId === this.ui.activeFileId && (t.status === 'Failed' || t.status === 'Blocked') && !App.state.bugs.some(b => b.testCaseId === t.id && !this.isDraft(b))) // still a draft: list it so the import fills it
       : [];
     // Failed-test-case template: steps / expected / tester / status come from the
     // test case and the importer on import, so only what a tester checks or types stays.
@@ -1494,7 +1493,7 @@ const BugReportModule = {
     const buf = await wb.xlsx.writeBuffer();
     downloadBlob(buf, 'Template_Import_BugReport.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     Toast.show(failed.length
-      ? `Template berisi ${failed.length} test case Failed — cukup isi Bug Title (kolom kuning).`
+      ? `Template berisi ${failed.length} test case Failed/Blocked — cukup isi Bug Title (kolom kuning).`
       : 'Template import Bug Report diunduh.', 'success');
   },
 
