@@ -49,7 +49,7 @@ const ExportPage = {
         App.state.bugs = data.bugs || [];
         App.saveTestcases(); App.saveBugs();
         Toast.show('Data berhasil di-restore.', 'success');
-        App.goTo('dashboard');
+        App.goTo(App.firstAllowedPage());
       }catch(err){
         console.error(err);
         Toast.show('File backup tidak valid.', 'error');

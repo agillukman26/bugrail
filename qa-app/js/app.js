@@ -149,7 +149,7 @@ const App = {
       bugdetail: ['Bug Report', 'Detail bug'],
       summary: ['Summary', 'Rekap progres testing & bug'],
       report: ['Report Go Live', 'Analisa kesiapan go-live untuk PM & BA'],
-      reportqa: ['Report QA', 'Aktivitas QA per hari dari Activity Log: run test case, approval, bug'],
+      reportqa: ['Report QA', 'Aktivitas QA per hari dari Activity Log: buat, edit & run test case, approval, bug'],
       importexport: ['Import & Export', 'Import Test Case, export data, backup & restore'],
       usermanagement: ['User Management', 'Kelola akun login (Admin & User)'],
       rolepermission: ['Role Permission', 'Atur hak akses tiap role'],
@@ -249,7 +249,7 @@ const App = {
       const el = document.querySelector(`.nav-item[data-page="${page}"], .nav-subitem[data-page="${page}"]`);
       if (el) el.style.display = visible ? '' : 'none';
     };
-    setVisible('dashboard', Auth.can('dashboard'));
+    setVisible('dashboard', this.canAccessPage('dashboard'));
     setVisible('summary', Auth.can('summary'));
     setVisible('report', Auth.can('report'));
     setVisible('reportqa', Auth.can('reportqa'));
@@ -477,6 +477,7 @@ const App = {
   canAccessPage(page){
     if (page === 'rolepermission' || page === 'workspace') return Auth.isAdmin();
     if (page === 'importexport') return true;
+    if (page === 'dashboard') return false; // Dashboard hidden for now — delete this line to bring it back
     const perm = this.PAGE_PERMISSIONS[page];
     return perm ? Auth.can(perm) : false;
   },

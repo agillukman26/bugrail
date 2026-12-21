@@ -390,7 +390,8 @@ const Storage = {
    unknown), mine = this tab's value, theirs = the newer server value.
    - Arrays of {id}: per row. A row only I changed takes mine, otherwise theirs;
      my new rows are appended; a row deleted on one side stays deleted unless the
-     other side edited it. Same row edited on both sides: mine.
+     other side edited it. Same row edited on both sides: per field, mine
+     where I changed it, theirs otherwise.
    - Plain objects (settings): per top-level key, same rule.
    Returns null when the values can't be merged (other shapes). */
 const KvMerge = {
@@ -422,7 +423,17 @@ const KvMerge = {
         out.push(t);
         return;
       }
-      out.push(B.get(t.id) !== JSON.stringify(m) ? m : t);
+      const b = B.get(t.id);
+      if (b === JSON.stringify(m)) return out.push(t); // I didn't touch it
+      if (b === undefined) return out.push(m);
+      // Both may have edited it: per field, mine where I changed it, theirs otherwise
+      // (a validator's approval must survive another user's edit of the same row).
+      const br = JSON.parse(b), row = { ...t };
+      new Set([...Object.keys(br), ...Object.keys(m)]).forEach(k => {
+        if (JSON.stringify(m[k]) === JSON.stringify(br[k])) return;
+        if (k in m) row[k] = m[k]; else delete row[k];
+      });
+      out.push(row);
     });
     // My new rows. A row they deleted stays deleted unless I edited it.
     mine.forEach(m => { if (!T.has(m.id) && (!B.has(m.id) || B.get(m.id) !== JSON.stringify(m))) out.push(m); });

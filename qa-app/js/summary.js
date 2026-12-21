@@ -15,9 +15,8 @@ const Summary = {
       return true;
     });
   },
-  /* Every test case (file/module filter) lands in exactly one bucket, so the three
-     add up to the total: Approved/Rejected = has that decision, Belum di-Approval =
-     no decision yet (Open / no evidence included). Date filter only narrows
+  /* Test cases (file/module filter) land in at most one bucket: Approved/Rejected = has that decision, Belum di-Approval =
+     Passed with no decision yet (other statuses aren't approvable). Date filter only narrows
      Approved/Rejected to the day of the decision (approval.at). */
   approvalCounts(){
     const { fileId, module, dateFrom, dateTo } = this.filters;
@@ -26,13 +25,20 @@ const Summary = {
       if (fileId && t.fileId !== fileId) return;
       if (module && t.module !== module) return;
       const st = t.approval && t.approval.result;
-      if (st !== 'approved' && st !== 'rejected'){ c.pending++; return; }
+      // only Passed is approvable, so Belum di-Approval = Passed without a decision yet
+      if (st !== 'approved' && st !== 'rejected'){ if (t.status === 'Passed') c.pending++; return; }
       const day = (t.approval.at || '').slice(0,10);
       if ((dateFrom || dateTo) && !(day && (!dateFrom || day >= dateFrom) && (!dateTo || day <= dateTo))) return;
       c[st]++;
     });
     c.total = c.approved + c.rejected + c.pending;
     return c;
+  },
+  dateRangeLabel(){
+    const { dateFrom, dateTo } = this.filters;
+    if (!dateFrom && !dateTo) return 'Semua Tanggal';
+    const f = d => d ? formatDate(d) : '…';
+    return dateFrom === dateTo ? f(dateFrom) : `${f(dateFrom)} s/d ${f(dateTo)}`;
   },
   filteredBugs(){
     return BugReportModule.reported().filter(b => {
@@ -89,6 +95,7 @@ const Summary = {
       <div class="sum-section">
         <div class="sum-section-head"><span class="icon">📋</span><h2 style="color:var(--primary);">TEST CASE SUMMARY</h2></div>
         <p class="sum-hint">Semua test case sesuai filter File &amp; Module (tidak ikut filter tanggal)</p>
+        <div class="approval-summary-grid">
         <div class="sum-card-grid">
           ${this.sumCard('🗂️','Total Module', totalModules, '100% dari keseluruhan', 100, 'var(--primary)')}
           ${this.sumCard('📄','Total Test Case', total, '100% dari keseluruhan', 100, 'var(--primary)')}
@@ -98,11 +105,14 @@ const Summary = {
           ${this.sumCard('❌','Total Failed', failed, `${pct(failed)}% dari total test case`, pct(failed), 'var(--status-failed)')}
           ${this.sumCard('🔄','Total Retest', retest, `${pct(retest)}% dari total test case`, pct(retest), 'var(--status-retest)')}
         </div>
+        ${this.donutCard('Distribusi Status', total, 'Test Case',
+          Dashboard.STATUS_LABELS, [notrun, passed, blocked, failed, retest], Dashboard.STATUS_COLORS, 'sumDonutStatus')}
+        </div>
       </div>
 
       <div class="sum-section sum-overall">
         <div style="flex:1; min-width:240px;">
-          <div class="card-head" style="margin-bottom:10px;"><h3 style="margin:0;">Overall Test Case Progress</h3></div>
+          <div class="card-head" style="margin-bottom:10px;"><h3 style="margin:0;">Overall Test Case Progress ${Dashboard.infoBtn(Dashboard.PROGRESS_INFO)}</h3></div>
           <div class="progress-bar-outer"><span style="width:${passRate}%; background:var(--status-passed);"></span></div>
         </div>
         <div>
@@ -112,8 +122,7 @@ const Summary = {
       </div>
 
       ${showApproval ? `<div class="sum-section">
-        <div class="sum-section-head"><span class="icon">☑️</span><h2 style="color:var(--status-passed);">APPROVAL SUMMARY</h2></div>
-        <p class="sum-hint">Dari ${a.total} test case — Belum di-Approval = semua yang belum di-approve/reject (termasuk Open), tanpa filter tanggal; Approved/Rejected dihitung per tanggal keputusan</p>
+        <div class="sum-section-head" style="margin-bottom:16px;"><span class="icon">☑️</span><h2 style="color:var(--status-passed);">APPROVAL SUMMARY <span style="font-size:0.65em; font-weight:500; color:var(--text-faint, #8A93A6);">(${this.dateRangeLabel()})</span></h2>${Dashboard.infoBtn(`Dari ${a.total} test case — Belum di-Approval = test case Passed yang belum di-approve/reject, tanpa filter tanggal; Approved/Rejected dihitung per tanggal keputusan.`)}</div>
         <div class="approval-summary-grid">
           <div class="sum-card-grid">
             ${this.sumCard('✅','Approved', a.approved, `${aPct(a.approved)}% dari total`, aPct(a.approved), AC[0])}
@@ -150,6 +159,7 @@ const Summary = {
       </div>
     `;
 
+    this.donut('sumDonutStatus', [notrun, passed, blocked, failed, retest], Dashboard.STATUS_COLORS);
     this.donut('sumDonutSeverity', sevDist.counts, sevDist.colors);
     this.donut('sumDonutPriority', prioDist.counts, prioDist.colors);
     if (showApproval) this.donut('sumDonutApproval', [a.approved, a.rejected, a.pending], AC);

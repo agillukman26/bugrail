@@ -1223,3 +1223,8 @@ a.bug-key:hover{text-decoration:underline;}
 .page-size select:hover{border-color:var(--text-faint);}
 .page-size select:focus-visible{outline:none; border-color:var(--primary); box-shadow:0 0 0 3px var(--primary-soft);}
 .combobox-trigger:disabled{background:var(--surface-alt); color:var(--text-faint); cursor:not-allowed;}
+
+/* Small round "i" (Dashboard / Summary): opens a .rpt-tip popover on click */
+.info-btn{display:inline-flex; align-items:center; justify-content:center; width:16px; height:16px; margin-left:6px; padding:0; border:1.5px solid currentColor; border-radius:50%; background:transparent; color:var(--text-faint); font:italic 700 10px/1 Georgia, serif; cursor:pointer; vertical-align:middle; flex:none;}
+.info-btn:hover,.info-btn[aria-expanded="true"]{color:var(--primary);}
+.info-btn:focus-visible{outline:2px solid var(--primary); outline-offset:2px;}
